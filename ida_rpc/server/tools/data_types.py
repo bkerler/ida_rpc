@@ -7,12 +7,14 @@ from ida_rpc.server.main import register_handler
 
 
 def _ida():
-    import ida_typeinf
-    import ida_name
-    import ida_idaapi
-    import idautils
-    import ida_bytes
-    import idc
+    # These modules only exist inside IDA Pro, not in a normal Python install.
+    # type: ignore[import-not-found] for out-of-IDA static analysis.
+    import ida_typeinf  # type: ignore[import-not-found]
+    import ida_name  # type: ignore[import-not-found]
+    import ida_idaapi  # type: ignore[import-not-found]
+    import idautils  # type: ignore[import-not-found]
+    import ida_bytes  # type: ignore[import-not-found]
+    import idc  # type: ignore[import-not-found]
     return ida_typeinf, ida_name, ida_idaapi, idautils, ida_bytes, idc
 
 
@@ -67,6 +69,23 @@ def _get_enum_members(eid, ida_typeinf):
     return members
 
 
+def _parse_member_type(ida_typeinf, field_type: str, field_name: str):
+    """Build a tinfo_t for a struct/union member.
+
+    ``ida_typeinf.parse_decl`` accepts a plain C type on some processor modules
+    but not on others.  A declaration with the member name is accepted more
+    consistently, so try both forms before reporting a useful error.
+    """
+    tif = ida_typeinf.tinfo_t()
+    if ida_typeinf.parse_decl(tif, None, field_type, ida_typeinf.PT_TYP):
+        return tif
+    # Fall back to a full declaration, e.g. "unsigned int reserved_58[42];".
+    declaration = f"{field_type} {field_name};"
+    if ida_typeinf.parse_decl(tif, None, declaration, ida_typeinf.PT_TYP):
+        return tif
+    raise ValueError(f"Failed to parse field type: {field_type}")
+
+
 def _handle_create_struct(ctx, args: dict) -> dict:
     ida_typeinf, ida_name, ida_idaapi, idautils, ida_bytes, idc = _ida()
 
@@ -98,9 +117,7 @@ def _handle_create_struct(ctx, args: dict) -> dict:
             if not ftype or not fname:
                 raise ValueError(f"Each field must have 'type' and 'name': {fld}")
 
-            tif = ida_typeinf.tinfo_t()
-            if not ida_typeinf.parse_decl(tif, None, ftype, ida_typeinf.PT_TYP):
-                raise ValueError(f"Failed to parse field type: {ftype}")
+            tif = _parse_member_type(ida_typeinf, ftype, fname)
 
             size = tif.get_size()
             if size == ida_idaapi.BADADDR or size <= 0:
@@ -165,9 +182,7 @@ def _handle_create_union(ctx, args: dict) -> dict:
             if not ftype or not fname:
                 raise ValueError(f"Each field must have 'type' and 'name': {fld}")
 
-            tif = ida_typeinf.tinfo_t()
-            if not ida_typeinf.parse_decl(tif, None, ftype, ida_typeinf.PT_TYP):
-                raise ValueError(f"Failed to parse field type: {ftype}")
+            tif = _parse_member_type(ida_typeinf, ftype, fname)
 
             size = tif.get_size()
             if size == ida_idaapi.BADADDR or size <= 0:
